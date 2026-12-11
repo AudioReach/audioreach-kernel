@@ -555,6 +555,12 @@ static int qcs6490_snd_wcd_jack_setup(struct snd_soc_pcm_runtime *rtd,
 							  jack, NULL);
 			if (rval != 0 && rval != -ENOTSUPP) {
 				dev_warn(card->dev, "Failed to set jack: %d\n", rval);
+				/*
+				 * link->exit is not called when link->init
+				 * fails, and the card (with its snd_jack) is
+				 * freed, so recreate the jack on the next bind.
+				 */
+				*jack_setup = false;
 				return rval;
 			}
 		}
@@ -910,6 +916,37 @@ static int qcs6490_snd_init(struct snd_soc_pcm_runtime *rtd)
 		return qcs6490_snd_wcd_jack_setup(rtd, &data->jack, &data->jack_setup);
 
 	return 0;
+}
+
+static void qcs6490_snd_exit(struct snd_soc_pcm_runtime *rtd)
+{
+	struct qcs6490_snd_data *data = snd_soc_card_get_drvdata(rtd->card);
+	struct snd_soc_dai *cpu_dai = snd_soc_rtd_to_cpu(rtd, 0);
+	struct snd_soc_dai *codec_dai;
+	int i;
+
+	switch (cpu_dai->id) {
+	case DISPLAY_PORT_RX_0:
+	case DISPLAY_PORT_RX_1 ... DISPLAY_PORT_RX_7:
+		/*
+		 * The DP jack is recreated by the next bind, but the codec
+		 * reports the current plug state as soon as it is probed
+		 * again, before link->init runs, so drop the stale jack.
+		 */
+		for_each_rtd_codec_dais(rtd, i, codec_dai)
+			snd_soc_component_set_jack(codec_dai->component, NULL, NULL);
+		return;
+	default:
+		break;
+	}
+
+	/*
+	 * The snd_jack behind data->jack belongs to the snd_card, which is
+	 * freed when the card is unbound (e.g. on an ADSP audio PD restart).
+	 * Clear jack_setup so that the next bind creates a new jack instead
+	 * of handing the freed one to the codecs.
+	 */
+	data->jack_setup = false;
 }
 
 static int nord_snd_init(struct snd_soc_pcm_runtime *rtd)
@@ -1391,6 +1428,7 @@ static void qcs6490_add_be_ops(struct snd_soc_card *card)
 	for_each_card_prelinks(card, i, link) {
 		if (link->no_pcm == 1 || link->num_codecs > 0) {
 			link->init = qcs6490_snd_init;
+			link->exit = qcs6490_snd_exit;
 			link->be_hw_params_fixup = qcs6490_be_hw_params_fixup;
 			link->ops = &qcs6490_be_ops;
 		}
