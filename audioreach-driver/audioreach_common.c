@@ -1659,6 +1659,35 @@ static struct snd_soc_common qcs6490_priv_data = {
 	.wcd_jack = true,
 };
 
+static const struct audioreach_dai_config rubikpi3_dai_configs[] = {
+	{
+		.id = PRIMARY_MI2S_RX,
+		.codec_sysclk = 19200000,
+		.slots = 2,
+		.jack_type = SND_JACK_HEADSET,
+	}, {
+		.id = PRIMARY_MI2S_TX,
+		.codec_sysclk = 19200000,
+		/* The ES8316 uses both I2S slots even for mono capture. */
+		.slots = 2,
+	}, {
+		.id = QUATERNARY_MI2S_RX,
+		.backend_id = LPI_MI2S_RX_0,
+		.jack_type = SND_JACK_AVOUT,
+		.dp_jack_id = 1,
+	},
+};
+
+static const struct snd_soc_common rubikpi3_priv_data = {
+	.driver_name = "qcs6490",
+	.dai_configs = rubikpi3_dai_configs,
+	.num_dai_configs = ARRAY_SIZE(rubikpi3_dai_configs),
+	.dapm_widgets = headset_dapm_widgets,
+	.num_dapm_widgets = ARRAY_SIZE(headset_dapm_widgets),
+	.codec_dai_fmt = SND_SOC_DAIFMT_I2S | SND_SOC_DAIFMT_NB_NF |
+			 SND_SOC_DAIFMT_CBC_CFC,
+};
+
 static struct snd_soc_common qcs8275_priv_data = {
 	.driver_name = "qcs8300",
 	.dapm_widgets = max98090_dapm_widgets,
@@ -1772,6 +1801,7 @@ static const struct of_device_id snd_qcs6490_dt_match[] = {
 	{.compatible = "qcom,qcm6490-idp-sndcard", .data = &qcm6490_priv_data},
 	{.compatible = "qcom,qcs615-sndcard", .data = &qcs615_priv_data},
 	{.compatible = "qcom,qcs6490-rb3gen2-sndcard", .data = &qcs6490_priv_data},
+	{.compatible = "thundercomm,qcs6490-rubikpi3-sndcard", .data = &rubikpi3_priv_data},
 	{.compatible = "qcom,qcs8275-sndcard", .data = &qcs8275_priv_data},
 	{.compatible = "qcom,qcs9075-sndcard", .data = &qcs9100_priv_data},
 	{.compatible = "qcom,qcs9100-sndcard", .data = &qcs9100_priv_data},
