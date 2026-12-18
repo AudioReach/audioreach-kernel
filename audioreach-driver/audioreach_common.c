@@ -30,8 +30,20 @@
 #define I2S_BIT_RATE(rate, channels, format) \
 	((rate) * (channels) * (format))
 
+/* Optional per-link settings, keyed by the CPU DAI ID. */
+struct audioreach_dai_config {
+	unsigned int id;
+	unsigned int backend_id;
+	unsigned int codec_sysclk;
+	unsigned int slots;
+	enum snd_jack_types jack_type;
+	unsigned int dp_jack_id;
+};
+
 struct snd_soc_common {
 	const char *driver_name;
+	const struct audioreach_dai_config *dai_configs;
+	size_t num_dai_configs;
 	const struct snd_soc_dapm_widget *dapm_widgets;
 	int num_dapm_widgets;
 	const struct snd_soc_dapm_route *dapm_routes;
@@ -65,6 +77,22 @@ struct qcs6490_snd_data {
 struct qcom_snd_common_data {
 	struct qcom_snd_dailink_data *link_data;
 };
+
+static const struct audioreach_dai_config *
+audioreach_get_dai_config(const struct snd_soc_common *common, unsigned int id)
+{
+	size_t i;
+
+	if (!common)
+		return NULL;
+
+	for (i = 0; i < common->num_dai_configs; i++) {
+		if (common->dai_configs[i].id == id)
+			return &common->dai_configs[i];
+	}
+
+	return NULL;
+}
 
 static struct snd_soc_jack_pin qcs6490_headset_jack_pins[] = {
 	/* Headset */
@@ -162,7 +190,7 @@ static const struct snd_soc_dapm_route qcs6490_dapm_routes[] = {
 	{ "SpkrRight Speaker", NULL, "SpkrRight SPKR" },
 };
 
-static const struct snd_soc_dapm_widget shikra_cqs_dapm_widgets[] = {
+static const struct snd_soc_dapm_widget headset_dapm_widgets[] = {
 	SND_SOC_DAPM_HP("Headphone Jack", NULL),
 	SND_SOC_DAPM_MIC("Mic Jack", NULL),
 };
@@ -481,23 +509,21 @@ static void qcs6490_snd_shutdown(struct snd_pcm_substream *substream)
 	sdw_release_stream(sruntime);
 }
 
-static int qcs6490_snd_dp_jack_setup(struct snd_soc_pcm_runtime *rtd,
-			   struct snd_soc_jack *dp_jack, int dp_pcm_id)
+static void qcs6490_snd_exit(struct snd_soc_pcm_runtime *rtd);
+
+static int qcs6490_set_codec_jack(struct snd_soc_pcm_runtime *rtd,
+				  struct snd_soc_jack *jack)
 {
-	struct snd_soc_dai *codec_dai = snd_soc_rtd_to_codec(rtd, 0);
 	struct snd_soc_card *card = rtd->card;
-	char jack_name[NAME_SIZE];
+	struct snd_soc_dai *codec_dai;
 	int rval, i;
 
-	snprintf(jack_name, sizeof(jack_name), "DP%d Jack", dp_pcm_id);
-	rval = snd_soc_card_jack_new(card, jack_name, SND_JACK_AVOUT, dp_jack);
-	if (rval)
-		return rval;
-
 	for_each_rtd_codec_dais(rtd, i, codec_dai) {
-		rval = snd_soc_component_set_jack(codec_dai->component, dp_jack, NULL);
+		rval = snd_soc_component_set_jack(codec_dai->component, jack, NULL);
 		if (rval != 0 && rval != -ENOTSUPP) {
 			dev_warn(card->dev, "Failed to set jack: %d\n", rval);
+			/* A failed link->init is not followed by link->exit. */
+			qcs6490_snd_exit(rtd);
 			return rval;
 		}
 	}
@@ -505,15 +531,29 @@ static int qcs6490_snd_dp_jack_setup(struct snd_soc_pcm_runtime *rtd,
 	return 0;
 }
 
-static int qcs6490_snd_wcd_jack_setup(struct snd_soc_pcm_runtime *rtd,
-			    struct snd_soc_jack *jack, bool *jack_setup)
+static int qcs6490_snd_dp_jack_setup(struct snd_soc_pcm_runtime *rtd,
+				     struct snd_soc_jack *dp_jack, int dp_pcm_id)
 {
-	struct snd_soc_dai *cpu_dai = snd_soc_rtd_to_cpu(rtd, 0);
-	struct snd_soc_dai *codec_dai = snd_soc_rtd_to_codec(rtd, 0);
-	struct snd_soc_card *card = rtd->card;
-	int rval, i;
+	char jack_name[NAME_SIZE];
+	int ret;
 
-	if (!*jack_setup) {
+	snprintf(jack_name, sizeof(jack_name), "DP%d Jack", dp_pcm_id);
+	ret = snd_soc_card_jack_new(rtd->card, jack_name, SND_JACK_AVOUT, dp_jack);
+	if (ret)
+		return ret;
+
+	return qcs6490_set_codec_jack(rtd, dp_jack);
+}
+
+static int qcs6490_snd_headset_jack_setup(struct snd_soc_pcm_runtime *rtd, bool codec_jack)
+{
+	struct qcs6490_snd_data *data = snd_soc_card_get_drvdata(rtd->card);
+	struct snd_soc_dai *cpu_dai = snd_soc_rtd_to_cpu(rtd, 0);
+	struct snd_soc_card *card = rtd->card;
+	struct snd_soc_jack *jack = &data->jack;
+	int rval;
+
+	if (!data->jack_setup) {
 		rval = snd_soc_card_jack_new_pins(card, "Headset Jack",
 					     SND_JACK_HEADSET | SND_JACK_LINEOUT |
 					     SND_JACK_MECHANICAL |
@@ -532,39 +572,24 @@ static int qcs6490_snd_wcd_jack_setup(struct snd_soc_pcm_runtime *rtd,
 		snd_jack_set_key(jack->jack, SND_JACK_BTN_1, KEY_VOICECOMMAND);
 		snd_jack_set_key(jack->jack, SND_JACK_BTN_2, KEY_VOLUMEUP);
 		snd_jack_set_key(jack->jack, SND_JACK_BTN_3, KEY_VOLUMEDOWN);
-		*jack_setup = true;
+		data->jack_setup = true;
 	}
 
+	/* WCD codecs report jack events on their capture links only. */
 	switch (cpu_dai->id) {
 	case TX_CODEC_DMA_TX_0:
 	case TX_CODEC_DMA_TX_1:
 	case TX_CODEC_DMA_TX_2:
 	case TX_CODEC_DMA_TX_3:
 	case VA_CODEC_DMA_TX_1:
-		for_each_rtd_codec_dais(rtd, i, codec_dai) {
-			rval = snd_soc_component_set_jack(codec_dai->component,
-							  jack, NULL);
-			if (rval != 0 && rval != -ENOTSUPP) {
-				dev_warn(card->dev, "Failed to set jack: %d\n", rval);
-				/*
-				 * link->exit is not called when link->init
-				 * fails, and the card (with its snd_jack) is
-				 * freed, so recreate the jack on the next bind.
-				 */
-				*jack_setup = false;
-				return rval;
-			}
-		}
-
 		break;
 	default:
-		break;
+		if (!codec_jack)
+			return 0;
 	}
 
-
-	return 0;
+	return qcs6490_set_codec_jack(rtd, jack);
 }
-
 
 static void audioreach_get_link_name(const char **link_name, int dai_id,
 				     bool qaif_interface, bool qaif_va_link)
@@ -709,7 +734,8 @@ static int qcs6490_snd_parse_of(struct snd_soc_card *card)
 	struct snd_soc_dai_link_component *dlc;
 	struct qcs6490_snd_data *data = snd_soc_card_get_drvdata(card);
 	const struct snd_soc_common *common = data ? data->snd_soc_common_priv : NULL;
-	int ret, num_links;
+	const struct audioreach_dai_config *cfg;
+	int ret, num_links, backend_id;
 
 	ret = snd_soc_of_parse_card_name(card, "model");
 	if (ret == 0 && !card->name)
@@ -839,7 +865,10 @@ static int qcs6490_snd_parse_of(struct snd_soc_card *card)
 			link->nonatomic = 1;
 		}
 
-		audioreach_get_link_name(&link->name, link->id,
+		/* Use the DSP port for naming and keep the physical DAI ID. */
+		cfg = audioreach_get_dai_config(common, link->id);
+		backend_id = cfg && cfg->backend_id ? cfg->backend_id : link->id;
+		audioreach_get_link_name(&link->name, backend_id,
 					 common && common->qaif_interface,
 					 common && common->qaif_va_link);
 		link->stream_name = link->name;
@@ -870,9 +899,8 @@ static int qcs6490_snd_init(struct snd_soc_pcm_runtime *rtd)
 	struct qcs6490_snd_data *data = snd_soc_card_get_drvdata(rtd->card);
 	struct snd_soc_dai *cpu_dai = snd_soc_rtd_to_cpu(rtd, 0);
 	struct snd_soc_card *card = rtd->card;
-	struct snd_soc_jack *dp_jack  = NULL;
-	int dp_pcm_id = 0;
-
+	const struct audioreach_dai_config *cfg;
+	int dp_pcm_id = -1;
 	int ret;
 
 	if (data->snd_soc_common_priv->snd_init) {
@@ -924,21 +952,40 @@ static int qcs6490_snd_init(struct snd_soc_pcm_runtime *rtd)
 	case DISPLAY_PORT_RX_0:
 		/* DISPLAY_PORT dai ids are not contiguous */
 		dp_pcm_id = 0;
-		dp_jack = &data->dp_jack[dp_pcm_id];
 		break;
 	case DISPLAY_PORT_RX_1 ... DISPLAY_PORT_RX_7:
 		dp_pcm_id = cpu_dai->id - DISPLAY_PORT_RX_1 + 1;
-		dp_jack = &data->dp_jack[dp_pcm_id];
 		break;
 	default:
 		break;
 	}
 
-	if (dp_jack)
-		return qcs6490_snd_dp_jack_setup(rtd, dp_jack, dp_pcm_id);
+	cfg = audioreach_get_dai_config(data->snd_soc_common_priv, cpu_dai->id);
+	if (cfg && cfg->jack_type == SND_JACK_AVOUT) {
+		if (cfg->dp_jack_id >= ARRAY_SIZE(data->dp_jack))
+			return -EINVAL;
+
+		dp_pcm_id = cfg->dp_jack_id;
+	}
+
+	if (dp_pcm_id >= 0)
+		return qcs6490_snd_dp_jack_setup(rtd, &data->dp_jack[dp_pcm_id], dp_pcm_id);
+
+	if (cfg && cfg->jack_type == SND_JACK_HEADSET) {
+		unsigned int fmt = data->snd_soc_common_priv->codec_dai_fmt;
+
+		/* Enable the codec clock inputs before the initial jack read. */
+		if (fmt) {
+			ret = snd_soc_dai_set_fmt(snd_soc_rtd_to_codec(rtd, 0), fmt);
+			if (ret)
+				return ret;
+		}
+
+		return qcs6490_snd_headset_jack_setup(rtd, true);
+	}
 
 	if (data->snd_soc_common_priv->wcd_jack)
-		return qcs6490_snd_wcd_jack_setup(rtd, &data->jack, &data->jack_setup);
+		return qcs6490_snd_headset_jack_setup(rtd, false);
 
 	return 0;
 }
@@ -947,22 +994,32 @@ static void qcs6490_snd_exit(struct snd_soc_pcm_runtime *rtd)
 {
 	struct qcs6490_snd_data *data = snd_soc_card_get_drvdata(rtd->card);
 	struct snd_soc_dai *cpu_dai = snd_soc_rtd_to_cpu(rtd, 0);
+	const struct audioreach_dai_config *cfg;
 	struct snd_soc_dai *codec_dai;
+	enum snd_jack_types jack_type;
 	int i;
 
 	switch (cpu_dai->id) {
 	case DISPLAY_PORT_RX_0:
 	case DISPLAY_PORT_RX_1 ... DISPLAY_PORT_RX_7:
-		/*
-		 * The DP jack is recreated by the next bind, but the codec
-		 * reports the current plug state as soon as it is probed
-		 * again, before link->init runs, so drop the stale jack.
-		 */
+		jack_type = SND_JACK_AVOUT;
+		break;
+	default:
+		cfg = audioreach_get_dai_config(data->snd_soc_common_priv, cpu_dai->id);
+		jack_type = cfg ? cfg->jack_type : 0;
+		break;
+	}
+
+	/*
+	 * Display codecs can report plug state before the next link->init.
+	 * Detach their jacks and explicitly configured headset jacks only.
+	 * SDCA headset codecs may have already released their jack state.
+	 */
+	if (jack_type == SND_JACK_AVOUT || jack_type == SND_JACK_HEADSET) {
 		for_each_rtd_codec_dais(rtd, i, codec_dai)
 			snd_soc_component_set_jack(codec_dai->component, NULL, NULL);
-		return;
-	default:
-		break;
+		if (jack_type == SND_JACK_AVOUT)
+			return;
 	}
 
 	/*
@@ -1365,6 +1422,9 @@ static int qcs6490_snd_hw_params(struct snd_pcm_substream *substream,
 	struct snd_soc_dai *codec_dai = snd_soc_rtd_to_codec(rtd, 0);
 	struct snd_soc_dai *cpu_dai = snd_soc_rtd_to_cpu(rtd, 0);
 	struct qcs6490_snd_data *pdata = snd_soc_card_get_drvdata(rtd->card);
+	const struct snd_soc_common *common = pdata->snd_soc_common_priv;
+	const struct audioreach_dai_config *cfg;
+	unsigned int slots, codec_sysclk;
 	int mclk_freq = qcs6490_get_mclk_freq(params);
 	int bclk_freq = qcs6490_get_bclk_freq(params);
 	int ret = 0;
@@ -1378,14 +1438,13 @@ static int qcs6490_snd_hw_params(struct snd_pcm_substream *substream,
 		if (ret && ret != -ENOTSUPP)
 			return ret;
 
-		if (pdata->snd_soc_common_priv->codec_dai_fmt) {
-			ret = snd_soc_dai_set_fmt(codec_dai,
-						  pdata->snd_soc_common_priv->codec_dai_fmt);
+		if (common->codec_dai_fmt) {
+			ret = snd_soc_dai_set_fmt(codec_dai, common->codec_dai_fmt);
 			if (ret && ret != -ENOTSUPP)
 				return ret;
 		}
 
-		if (pdata->snd_soc_common_priv->mi2s_mclk_enable) {
+		if (common->mi2s_mclk_enable) {
 			ret = snd_soc_dai_set_sysclk(cpu_dai,
 						     LPAIF_MI2S_MCLK, mclk_freq,
 						     SND_SOC_CLOCK_OUT);
@@ -1393,7 +1452,14 @@ static int qcs6490_snd_hw_params(struct snd_pcm_substream *substream,
 				return ret;
 		}
 
-		if (pdata->snd_soc_common_priv->mi2s_bclk_enable) {
+		cfg = audioreach_get_dai_config(common, cpu_dai->id);
+		slots = cfg ? cfg->slots : 0;
+		if (slots || common->mi2s_bclk_enable) {
+			if (slots)
+				bclk_freq = snd_soc_tdm_params_to_bclk(params, 0, slots, 1);
+			if (bclk_freq < 0)
+				return bclk_freq;
+
 			ret = snd_soc_dai_set_sysclk(cpu_dai,
 						     LPAIF_MI2S_BCLK, bclk_freq,
 						     SND_SOC_CLOCK_OUT);
@@ -1401,7 +1467,11 @@ static int qcs6490_snd_hw_params(struct snd_pcm_substream *substream,
 				return ret;
 		}
 
-		if (pdata->snd_soc_common_priv->codec_sysclk_set) {
+		codec_sysclk = cfg ? cfg->codec_sysclk : 0;
+		if (codec_sysclk || common->codec_sysclk_set) {
+			if (codec_sysclk)
+				mclk_freq = codec_sysclk;
+
 			ret = snd_soc_dai_set_sysclk(codec_dai,
 						     0, mclk_freq,
 						     SND_SOC_CLOCK_IN);
@@ -1464,8 +1534,8 @@ static void qcs6490_add_be_ops(struct snd_soc_card *card)
 
 static struct snd_soc_common shikra_cqs_priv_data = {
 	.driver_name = "shikra-cqs",
-	.dapm_widgets = shikra_cqs_dapm_widgets,
-	.num_dapm_widgets = ARRAY_SIZE(shikra_cqs_dapm_widgets),
+	.dapm_widgets = headset_dapm_widgets,
+	.num_dapm_widgets = ARRAY_SIZE(headset_dapm_widgets),
 	.qaif_interface = true,
 	.mi2s_bclk_enable = true,
 	.codec_sysclk_set = true,
