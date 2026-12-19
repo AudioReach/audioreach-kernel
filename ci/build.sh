@@ -38,5 +38,6 @@ cd -
 make KERNEL_SRC=$PKG_CONFIG_SYSROOT_DIR/lib/modules/*/build/ modules ${BUILD_ARGS} ${NO_BTF} ${KERNEL_LOCALVERSION}
 mkdir -p ${GITHUB_WORKSPACE}/build
 cp -r audioreach-driver/*.ko ${GITHUB_WORKSPACE}/build/
+${STRIP} --strip-debug --remove-section=.comment --remove-section=.note ${GITHUB_WORKSPACE}/build/*.ko
 
 
