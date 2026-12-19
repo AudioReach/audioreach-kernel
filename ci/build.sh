@@ -25,9 +25,17 @@ NO_BTF="CONFIG_DEBUG_INFO_BTF= CONFIG_DEBUG_INFO_BTF_MODULES="
 
 # Prepare Kernel module
 cd $PKG_CONFIG_SYSROOT_DIR/lib/modules/*/build
-make ARCH=$ARCH CROSS_COMPILE=$CROSS_COMPILE modules_prepare ${NO_BTF}
+# The kernel only loads a module whose version magic is its own release,
+# and that release is the name of the directory of its modules, which
+# carries a suffix that the tree of the SDK does not (7.4.0-rc4 against
+# 7.4.0-rc4-g27cd2ba09b33). Take the suffix from the name of the directory.
+KERNEL_RELEASE="$(basename "$(dirname "${PWD}")")"
+KERNEL_VERSION="$(make -s kernelversion)"
+KERNEL_LOCALVERSION="LOCALVERSION=${KERNEL_RELEASE#"${KERNEL_VERSION}"}"
+echo "Building for the kernel ${KERNEL_RELEASE} (${KERNEL_LOCALVERSION})"
+make ARCH=$ARCH CROSS_COMPILE=$CROSS_COMPILE modules_prepare ${NO_BTF} ${KERNEL_LOCALVERSION}
 cd -
-make KERNEL_SRC=$PKG_CONFIG_SYSROOT_DIR/lib/modules/*/build/ modules ${BUILD_ARGS} ${NO_BTF}
+make KERNEL_SRC=$PKG_CONFIG_SYSROOT_DIR/lib/modules/*/build/ modules ${BUILD_ARGS} ${NO_BTF} ${KERNEL_LOCALVERSION}
 mkdir -p ${GITHUB_WORKSPACE}/build
 cp -r audioreach-driver/*.ko ${GITHUB_WORKSPACE}/build/
 
