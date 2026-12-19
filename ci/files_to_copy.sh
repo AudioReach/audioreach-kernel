@@ -3,11 +3,12 @@
 #
 # Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
 
-# Move outside the github workspace to avoid conflicts
-cd ..
-
-# copy the build artifacts to a temporary directory
+# copy the modules of the build, which is in the workspace, into the image
+copied=0
 for dir in /tmp/rootfs/lib/modules/*/; do
+    [ -d "${dir}" ] || continue
     mkdir -p "${dir}updates"
-    cp -R build/* "${dir}updates/"
+    cp -Rv build/* "${dir}updates/"
+    copied=1
 done
+[ "${copied}" = 1 ] || echo "No kernel modules directory in the image, nothing copied"
