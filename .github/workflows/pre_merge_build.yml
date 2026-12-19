@@ -6,7 +6,7 @@ run-name: ${{ github.event.pull_request.number && 'Pre Merge Build PR:' || 'Pre 
 on:
   workflow_dispatch:
   push:
-    branches: [single-sdk-improvements-test]
+    branches: [kernel-final-test]
   pull_request:
     types: [opened, synchronize, reopened]
     branches: [master]
@@ -18,7 +18,7 @@ permissions:
 
 jobs:
   load_parameters:
-    uses: Audioreach/audioreach-workflows/.github/workflows/loading.yml@single-sdk-improvements-test
+    uses: Audioreach/audioreach-workflows/.github/workflows/loading.yml@single-sdk-kernel-test
     with:
       event_name: ${{ github.event_name }}
       pr_ref: ${{ github.event.pull_request.head.ref }}
@@ -35,13 +35,13 @@ jobs:
         env:
           MATRIX: ${{ needs.load_parameters.outputs.build_matrix }}
         run: |
-          limited="$(jq -c 'map(select(.image_name | IN("rb3gen2-core-kit", "sm8750-mtp", "glymur-crd")))' <<< "${MATRIX}")"
+          limited="$(jq -c 'map(select((.image_name | test("-6[.]18$") | not) or .image_name == "rb3gen2-core-kit-6.18"))' <<< "${MATRIX}")"
           jq . <<< "${limited}"
           echo "build_matrix=${limited}" >> "${GITHUB_OUTPUT}"
 
   build:
     needs: [load_parameters, limit_matrix]
-    uses: Audioreach/audioreach-workflows/.github/workflows/build.yml@single-sdk-improvements-test
+    uses: Audioreach/audioreach-workflows/.github/workflows/build.yml@single-sdk-kernel-test
     with:
       build_args: ${{ needs.load_parameters.outputs.build_args }}
       build_matrix: ${{ needs.limit_matrix.outputs.build_matrix }}
@@ -51,7 +51,7 @@ jobs:
 
   process_image:
     needs: [load_parameters, limit_matrix, build]
-    uses: Audioreach/audioreach-workflows/.github/workflows/process_image.yml@single-sdk-improvements-test
+    uses: Audioreach/audioreach-workflows/.github/workflows/process_image.yml@single-sdk-kernel-test
     with:
       event_name: ${{ github.event_name }}
       build_matrix: ${{ needs.limit_matrix.outputs.build_matrix }}
@@ -136,8 +136,9 @@ jobs:
       checks: write
       pull-requests: write
       statuses: write
-    uses: Audioreach/audioreach-workflows/.github/workflows/test.yml@single-sdk-improvements-test
-    secrets: inherit
+    uses: Audioreach/audioreach-workflows/.github/workflows/test.yml@single-sdk-kernel-test
+    secrets:
+      LAVATOKEN: ${{ secrets.LAVATOKEN }}
     with:
       build_matrix: ${{ needs.filter_test_matrix.outputs.test_matrix }}
       build_urls: ${{ needs.read_build_urls.outputs.build_urls }}
