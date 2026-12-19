@@ -5,6 +5,8 @@ run-name: ${{ github.event.pull_request.number && 'Pre Merge Build PR:' || 'Pre 
 
 on:
   workflow_dispatch:
+  push:
+    branches: [single-sdk-improvements-test]
   pull_request:
     types: [opened, synchronize, reopened]
     branches: [master]
@@ -16,7 +18,7 @@ permissions:
 
 jobs:
   load_parameters:
-    uses: Audioreach/audioreach-workflows/.github/workflows/loading.yml@master
+    uses: Audioreach/audioreach-workflows/.github/workflows/loading.yml@single-sdk-improvements-test
     with:
       event_name: ${{ github.event_name }}
       pr_ref: ${{ github.event.pull_request.head.ref }}
@@ -24,7 +26,7 @@ jobs:
 
   build:
     needs: load_parameters
-    uses: Audioreach/audioreach-workflows/.github/workflows/build.yml@master
+    uses: Audioreach/audioreach-workflows/.github/workflows/build.yml@single-sdk-improvements-test
     with:
       build_args: ${{ needs.load_parameters.outputs.build_args }}
       build_matrix: ${{ needs.load_parameters.outputs.build_matrix }}
@@ -34,7 +36,7 @@ jobs:
 
   process_image:
     needs: [load_parameters, build]
-    uses: Audioreach/audioreach-workflows/.github/workflows/process_image.yml@master
+    uses: Audioreach/audioreach-workflows/.github/workflows/process_image.yml@single-sdk-improvements-test
     with:
       event_name: ${{ github.event_name }}
       build_matrix: ${{ needs.load_parameters.outputs.build_matrix }}
