@@ -6,7 +6,7 @@ run-name: ${{ github.event.pull_request.number && 'Pre Merge Build PR:' || 'Pre 
 on:
   workflow_dispatch:
   push:
-    branches: [single-sdk-improvements-test]
+    branches: [single-sdk-ab-stock-src]
   pull_request:
     types: [opened, synchronize, reopened]
     branches: [master]
