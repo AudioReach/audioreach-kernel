@@ -94,7 +94,8 @@ jobs:
       pull-requests: write
       statuses: write
     uses: Audioreach/audioreach-workflows/.github/workflows/test.yml@master
-    secrets: inherit
+    secrets:
+      LAVATOKEN: ${{ secrets.LAVATOKEN }}
     with:
       build_matrix: ${{ needs.prepare_matrix.outputs.test_matrix }}
       build_urls: ${{ needs.prepare_matrix.outputs.build_urls }}
