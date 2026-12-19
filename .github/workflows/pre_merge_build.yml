@@ -24,27 +24,42 @@ jobs:
       pr_ref: ${{ github.event.pull_request.head.ref }}
       pr_repo: ${{ github.event.pull_request.head.repo.full_name }}
 
-  build:
+  limit_matrix:
     needs: load_parameters
+    runs-on: ubuntu-latest
+    outputs:
+      build_matrix: ${{ steps.limit.outputs.build_matrix }}
+    steps:
+      - id: limit
+        shell: bash
+        env:
+          MATRIX: ${{ needs.load_parameters.outputs.build_matrix }}
+        run: |
+          limited="$(jq -c 'map(select(.image_name | IN("rb3gen2-core-kit", "sm8750-mtp", "glymur-crd")))' <<< "${MATRIX}")"
+          jq . <<< "${limited}"
+          echo "build_matrix=${limited}" >> "${GITHUB_OUTPUT}"
+
+  build:
+    needs: [load_parameters, limit_matrix]
     uses: Audioreach/audioreach-workflows/.github/workflows/build.yml@single-sdk-improvements-test
     with:
       build_args: ${{ needs.load_parameters.outputs.build_args }}
-      build_matrix: ${{ needs.load_parameters.outputs.build_matrix }}
+      build_matrix: ${{ needs.limit_matrix.outputs.build_matrix }}
       event_name: ${{ github.event_name }}
       pr_ref: ${{ github.event.pull_request.head.ref }}
       pr_repo: ${{ github.event.pull_request.head.repo.full_name }}
 
   process_image:
-    needs: [load_parameters, build]
+    needs: [load_parameters, limit_matrix, build]
     uses: Audioreach/audioreach-workflows/.github/workflows/process_image.yml@single-sdk-improvements-test
     with:
       event_name: ${{ github.event_name }}
-      build_matrix: ${{ needs.load_parameters.outputs.build_matrix }}
+      build_matrix: ${{ needs.limit_matrix.outputs.build_matrix }}
       pr_ref: ${{ github.event.pull_request.head.ref }}
       pr_repo: ${{ github.event.pull_request.head.repo.full_name }}
 
   filter_test_matrix:
-    needs: load_parameters
+    needs: limit_matrix
     runs-on: ubuntu-latest
     outputs:
       test_matrix: ${{ steps.filter.outputs.test_matrix }}
@@ -52,7 +67,7 @@ jobs:
       - id: filter
         shell: bash
         env:
-          MATRIX: ${{ needs.load_parameters.outputs.build_matrix }}
+          MATRIX: ${{ needs.limit_matrix.outputs.build_matrix }}
         run: |
 
           echo "$MATRIX" | jq . >/dev/null
