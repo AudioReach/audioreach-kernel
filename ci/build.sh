@@ -15,7 +15,14 @@ fi
 
 echo "Running build script..."
 # Build/Compile audioreach-kernel
-source ${GITHUB_WORKSPACE}/install/environment-setup-armv8-2a-qcom-linux
+# The SDK in install/ is the one of the board that is built for, and its
+# environment-setup file is named after the tune of the board.
+env_setup=("${GITHUB_WORKSPACE}"/install/environment-setup-*)
+if [ "${#env_setup[@]}" -ne 1 ] || [ ! -f "${env_setup[0]}" ]; then
+    echo "Expected one environment-setup file in the SDK, found: ${env_setup[*]}" >&2
+    exit 1
+fi
+source "${env_setup[0]}"
 
 # Prepare Kernel module
 cd $PKG_CONFIG_SYSROOT_DIR/lib/modules/*/build
