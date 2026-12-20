@@ -78,6 +78,17 @@ cd -
 make KERNEL_SRC=$PKG_CONFIG_SYSROOT_DIR/lib/modules/*/build/ modules ${BUILD_ARGS} ${KERNEL_LOCALVERSION} ${KERNEL_PAHOLE}
 mkdir -p ${GITHUB_WORKSPACE}/build
 cp -r audioreach-driver/*.ko ${GITHUB_WORKSPACE}/build/
+# TEST-DEBUG: what the module was built with
+TREE="$(echo "${PKG_CONFIG_SYSROOT_DIR}"/lib/modules/*/build)"
+echo "TEST-DEBUG sdk=${SDK_NAME:-unset} env=${env_setup[0]##*/} tree=${TREE#"${PKG_CONFIG_SYSROOT_DIR}"}"
+echo "TEST-DEBUG config-md5=$(md5sum < "${TREE}/.config" | cut -d' ' -f1)"
+grep -w TSK_STACK_CANARY "${TREE}/include/generated/asm-offsets.h" | sed 's/^/TEST-DEBUG asm-offsets /' || true
+grep -E '^CONFIG_(STACKPROTECTOR|STACKPROTECTOR_STRONG|ARM64_PTR_AUTH_KERNEL|ARM64_BTI_KERNEL|SHADOW_CALL_STACK|RANDSTRUCT[A-Z_]*|CC_VERSION_TEXT|GCC_PLUGINS|KASAN|PREEMPT_RT)[= ]' "${TREE}/.config" | sed 's/^/TEST-DEBUG config /' || true
+cat audioreach-driver/.*.o.cmd 2>/dev/null | grep -o -e '-mstack-protector-guard[^ ]*' -e '-march=[^ ]*' -e '-mbranch-protection[^ ]*' -e '-fstack-protector[^ ]*' | sort | uniq -c | sed 's/^/TEST-DEBUG cflag /' || true
+for ko in "${GITHUB_WORKSPACE}"/build/*.ko; do
+    echo "TEST-DEBUG module ${ko##*/} size=$(stat -c %s "${ko}") $(strings -a "${ko}" | grep -m1 '^vermagic=')"
+    ${OBJDUMP} -d "${ko}" | grep -A1 -m4 'mrs.*sp_el0' | sed "s/^/TEST-DEBUG canary ${ko##*/} /" || true
+done
 # Strip the debug information, as the image does for the module it ships
 ${STRIP} --strip-debug --remove-section=.comment --remove-section=.note ${GITHUB_WORKSPACE}/build/*.ko
 
