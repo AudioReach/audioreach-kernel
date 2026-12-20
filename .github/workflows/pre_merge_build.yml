@@ -6,7 +6,7 @@ run-name: ${{ github.event.pull_request.number && 'Pre Merge Build PR:' || 'Pre 
 on:
   workflow_dispatch:
   push:
-    branches: [kernel-74-test]
+    branches: [kernel-618w-test]
   pull_request:
     types: [opened, synchronize, reopened]
     branches: [master]
@@ -35,7 +35,7 @@ jobs:
         env:
           MATRIX: ${{ needs.load_parameters.outputs.build_matrix }}
         run: |
-          limited="$(jq -c 'map(select(.target | IN("rb3gen2-core-kit","8275-evk","9075-evk","glymur-crd","nord-rrd")))' <<< "${MATRIX}")"
+          limited="$(jq -c 'map(select(.target | IN("8275-evk-6.18")))' <<< "${MATRIX}")"
           jq . <<< "${limited}"
           echo "build_matrix=${limited}" >> "${GITHUB_OUTPUT}"
 
