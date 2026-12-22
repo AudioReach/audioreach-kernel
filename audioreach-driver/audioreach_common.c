@@ -1483,6 +1483,12 @@ static struct snd_soc_common shikra_iqs_priv_data = {
 	.codec_sysclk_set = true,
 };
 
+static struct snd_soc_common shikra_iqs_lt9611uxd_priv_data = {
+	.driver_name = "shikra",
+	.dapm_widgets = qcs6490_dapm_widgets,
+	.num_dapm_widgets = ARRAY_SIZE(qcs6490_dapm_widgets),
+};
+
 static int qcs6490_platform_probe(struct platform_device *pdev)
 {
 	struct snd_soc_card *card;
@@ -1713,6 +1719,7 @@ static const struct of_device_id snd_qcs6490_dt_match[] = {
 	{.compatible = "qcom,x1e80100-sndcard", .data = &x1e80100_priv_data},
 	{.compatible = "qcom,shikra-cqs-sndcard", .data = &shikra_cqs_priv_data},
 	{.compatible = "qcom,shikra-iqs-sndcard", .data = &shikra_iqs_priv_data},
+	{.compatible = "qcom,shikra-iqs-lt9611uxd-sndcard", .data = &shikra_iqs_lt9611uxd_priv_data},
 	{.compatible = "qcom,talos-lyra-sndcard", .data = &talos_lyra_priv_data},
 	{}
 };
