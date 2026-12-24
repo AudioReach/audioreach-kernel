@@ -692,6 +692,9 @@ static void audioreach_get_link_name(const char **link_name, int dai_id,
 		if (qaif_interface)
 			*link_name = "QAIF-QAIF_AUD-RX-1";
 		break;
+	case QUATERNARY_MI2S_RX:
+		*link_name = "MI2S-LPAIF_RXTX-RX-PRIMARY";
+		break;
 	default:
 		break;
 	}
