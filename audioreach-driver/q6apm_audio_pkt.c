@@ -949,6 +949,8 @@ static void q6apm_audio_pkt_remove(gpr_device_t *adev)
 {
 	struct device *dev = &adev->dev;
 	struct q6apm_audio_pkt *apm = dev_get_drvdata(dev);
+	struct gpr_port_map *audpkt_port_map;
+	unsigned long index;
 
 	of_platform_depopulate(dev);
 
@@ -959,6 +961,10 @@ static void q6apm_audio_pkt_remove(gpr_device_t *adev)
 	device_destroy(apm->audio_pkt_class, apm->audio_pkt_major);
 	class_destroy(apm->audio_pkt_class);
 	unregister_chrdev_region(apm->audio_pkt_major, MINOR_NUMBER_COUNT);
+
+	xa_for_each(&apm->audpkt_port_xa, index, audpkt_port_map)
+		kfree(audpkt_port_map);
+	xa_destroy(&apm->audpkt_port_xa);
 
 	dev_set_drvdata(dev, NULL);
 	g_apm = NULL;
