@@ -17,7 +17,7 @@
 #include <linux/device.h>
 #include <linux/skbuff.h>
 #include <linux/cdev.h>
-#include <linux/idr.h>
+#include <linux/xarray.h>
 #include <linux/fs.h>
 #include <linux/uaccess.h>
 #include <linux/termios.h>
@@ -84,7 +84,7 @@ struct q6apm_audio_pkt {
 	struct class *audio_pkt_class;
 
 	struct mutex audpkt_port_lock;
-	struct idr audpkt_port_idr;
+	struct xarray audpkt_port_xa;
 	struct list_head audpkt_event_routes;
 };
 
@@ -650,20 +650,22 @@ static ssize_t audio_pkt_write(struct file *file, const char __user *buf,
 	audpkt_port_map->src_port = audpkt_hdr->src_port;
 	audpkt_port_map->dst_port = audpkt_hdr->dest_port;
 
+	/*
+	 * The token is a full u32 chosen by userspace, an IDR only covers
+	 * 0..INT_MAX and fails for every token once it passes 0x7fffffff.
+	 */
 	mutex_lock(&audpkt_dev->audpkt_port_lock);
-	ret = idr_alloc(&audpkt_dev->audpkt_port_idr, audpkt_port_map,
-			audpkt_hdr->token,
-			audpkt_hdr->token + 1,
-			GFP_KERNEL);
+	ret = xa_insert(&audpkt_dev->audpkt_port_xa, audpkt_hdr->token,
+			audpkt_port_map, GFP_KERNEL);
 	mutex_unlock(&audpkt_dev->audpkt_port_lock);
 
 	if (ret < 0) {
 		kfree(audpkt_port_map);
-		AUDIO_PKT_ERR("idr_alloc failed for token=%u\n", audpkt_hdr->token);
+		AUDIO_PKT_ERR("xa_insert failed for token=%u ret=%d\n",
+			      audpkt_hdr->token, ret);
 		goto free_kbuf;
-	} else {
-		audpkt_hdr->src_port = GPR_APM_MODULE_IID;
 	}
+	audpkt_hdr->src_port = GPR_APM_MODULE_IID;
 
 	if (mutex_lock_interruptible(&audpkt_dev->lock)) {
 		ret = -ERESTARTSYS;
@@ -803,7 +805,7 @@ static int q6apm_audio_pkt_probe(gpr_device_t *adev)
 	init_waitqueue_head(&apm->readq);
 
 	mutex_init(&apm->audpkt_port_lock);
-	idr_init(&apm->audpkt_port_idr);
+	xa_init(&apm->audpkt_port_xa);
 	INIT_LIST_HEAD(&apm->audpkt_event_routes);
 
 	g_apm = apm;
@@ -865,13 +867,13 @@ static int q6apm_audio_pkt_callback_core(const struct gpr_resp_pkt *data, void *
 	pkt_size = hdr->pkt_size;
 
 	mutex_lock(&apm->audpkt_port_lock);
-	audpkt_port_map = idr_find(&apm->audpkt_port_idr, hdr->token);
+	audpkt_port_map = xa_load(&apm->audpkt_port_xa, hdr->token);
 	if (audpkt_port_map) {
 		new_dest_port = audpkt_port_map->src_port;
 		new_src_port  = audpkt_port_map->dst_port;
 		remap_ports = true;
 
-		idr_remove(&apm->audpkt_port_idr, hdr->token);
+		xa_erase(&apm->audpkt_port_xa, hdr->token);
 		kfree(audpkt_port_map);
 	} else {
 		dev_dbg(dev, "Token=%u not found\n", hdr->token);
