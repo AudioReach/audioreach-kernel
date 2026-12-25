@@ -644,6 +644,7 @@ static ssize_t audio_pkt_write(struct file *file, const char __user *buf,
 	audpkt_port_map = kmalloc(sizeof(*audpkt_port_map), GFP_KERNEL);
 	if (!audpkt_port_map) {
 		AUDIO_PKT_ERR("kmalloc FAILED !!\n");
+		ret = -ENOMEM;
 		goto free_kbuf;
 	}
 
@@ -669,17 +670,22 @@ static ssize_t audio_pkt_write(struct file *file, const char __user *buf,
 
 	if (mutex_lock_interruptible(&audpkt_dev->lock)) {
 		ret = -ERESTARTSYS;
-		goto free_kbuf;
+		goto erase_port_map;
 	}
 	ret = gpr_send_pkt(audpkt_dev->adev, (struct gpr_pkt *) kbuf);
 	if (ret < 0) {
 		AUDIO_PKT_ERR("APR Send Packet Failed ret -%d\n", ret);
 		mutex_unlock(&audpkt_dev->lock);
-		kfree(kbuf);
-		return ret;
+		goto erase_port_map;
 	}
 	mutex_unlock(&audpkt_dev->lock);
+	goto free_kbuf;
 
+erase_port_map:
+	/* The packet was not sent, no response will release this token */
+	mutex_lock(&audpkt_dev->audpkt_port_lock);
+	kfree(xa_erase(&audpkt_dev->audpkt_port_xa, audpkt_hdr->token));
+	mutex_unlock(&audpkt_dev->audpkt_port_lock);
 free_kbuf:
 	kfree(kbuf);
 	return ret < 0 ? ret : count;
