@@ -1,7 +1,11 @@
 name: trigger_lava_on_success
 
 on:
-  workflow_run:
+  # workflow_run is the intended privilege separation: the build runs
+  # unprivileged on pull_request (fork token is read-only) and this chain
+  # runs in the base context to submit LAVA jobs, consuming the build's
+  # artifacts as data, never executing its code.
+  workflow_run: # zizmor: ignore[dangerous-triggers]
     workflows: ["pre_merge_build"]
     types:
       - completed
@@ -94,7 +98,8 @@ jobs:
       pull-requests: write
       statuses: write
     uses: Audioreach/audioreach-workflows/.github/workflows/test.yml@master
-    secrets: inherit
+    secrets:
+      LAVATOKEN: ${{ secrets.LAVATOKEN }}
     with:
       build_matrix: ${{ needs.prepare_matrix.outputs.test_matrix }}
       build_urls: ${{ needs.prepare_matrix.outputs.build_urls }}

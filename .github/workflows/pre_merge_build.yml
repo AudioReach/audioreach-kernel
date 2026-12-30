@@ -11,11 +11,12 @@ on:
     paths-ignore:
       - '.github/**'
 
-permissions:
-  contents: read
+permissions: {}
 
 jobs:
   load_parameters:
+    permissions:
+      contents: read
     uses: Audioreach/audioreach-workflows/.github/workflows/loading.yml@master
     with:
       event_name: ${{ github.event_name }}
@@ -23,6 +24,8 @@ jobs:
       pr_repo: ${{ github.event.pull_request.head.repo.full_name }}
 
   build:
+    permissions:
+      contents: read
     needs: load_parameters
     uses: Audioreach/audioreach-workflows/.github/workflows/build.yml@master
     with:
@@ -33,6 +36,8 @@ jobs:
       pr_repo: ${{ github.event.pull_request.head.repo.full_name }}
 
   process_image:
+    permissions:
+      contents: read
     needs: [load_parameters, build]
     uses: Audioreach/audioreach-workflows/.github/workflows/process_image.yml@master
     with:
@@ -44,6 +49,7 @@ jobs:
   filter_test_matrix:
     needs: load_parameters
     runs-on: ubuntu-latest
+    permissions: {}
     outputs:
       test_matrix: ${{ steps.filter.outputs.test_matrix }}
     steps:
