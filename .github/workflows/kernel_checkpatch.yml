@@ -1,5 +1,8 @@
 name: kernel checkpatch
 
+permissions:
+  contents: read
+
 on:
   pull_request:
     types: [opened, synchronize, reopened]
@@ -31,10 +34,11 @@ jobs:
       - name: Generate patches for PR commits
         id: gen
         shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -e
-          BASE_SHA="${{ github.event.pull_request.base.sha }}"
-          HEAD_SHA="${{ github.event.pull_request.head.sha }}"
           mkdir -p patches
           # Create one patch per commit in the PR range
           git format-patch --no-signature --output-directory patches "${BASE_SHA}..${HEAD_SHA}"
@@ -47,10 +51,11 @@ jobs:
       - name: Run checkpatch (fail on ERROR, allow WARN)
         if: steps.gen.outputs.count != '0'
         shell: bash
+        env:
+          CHECKPATCH: ${{ steps.resolve.outputs.checkpatch }}
         run: |
           set -e
           shopt -s nullglob
-          CHECKPATCH="${{ steps.resolve.outputs.checkpatch }}"
           ERROR_COUNT=0
           WARN_COUNT=0
           IGNORE_TYPES="FILE_PATH_CHANGES"
